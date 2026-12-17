@@ -15,7 +15,6 @@ import sys
 from host_ops import (
     configure_x11_resources,
     setup_kvm_permissions,
-    install_peakrdl_packages,
     get_qemu_system_x86_64_version,
     is_qemu_vfio_user_supported,
     get_qemu_dirs,
@@ -23,8 +22,7 @@ from host_ops import (
     uninstall_verilator_distro,
     verify_symlink,
     remove_components,
-    install_pipx_packages,
-    uninstall_pipx_packages
+    install_pipx_packages
 )
 from git_ops import (
     check_upstream_update,
@@ -344,7 +342,7 @@ def workspace_setup(project_root_dir):
             sys.exit(0)
         if args.remove:
             print(f"[🌲 Agent] Removing {args.remove}...")
-            remove_components(args.remove, blueprint, config_state)
+            remove_components(project_root_dir, args.remove, blueprint, config_state)
             sys.exit(0)
 
     print_workspace_manifest(blueprint)
@@ -455,8 +453,8 @@ def workspace_setup(project_root_dir):
     repo_ids = []
 
     pipx_packages = {}
-    for scope in scopes:
-        if scope.get("id") in selected_scope_ids:
+    for scope in blueprint.get("scopes", []):
+        if scope.get("id") in selected_ids:
             for spec in scope.get("pipx_packages", []):
                 name = spec["name"]
                 if name not in pipx_packages:
@@ -548,15 +546,6 @@ def workspace_setup(project_root_dir):
         else:
             print("[+] Compilation dependency tools are available")
 
-    pipx_pkgs_to_install = [pkg for pkg in compiled_config["pipx_packages"] if not is_pipx_package_installed(pkg["name"])]
-
-    if pipx_pkgs_to_install:
-        print(f"[+] Missing pipx dependencies detected: {', '.join(p['name'] for p in pipx_pkgs_to_install)}")
-        if not install_pipx_packages(pipx_pkgs_to_install):
-            print("[⚠️] Pipx package alignment halted due to execution errors")
-        else:
-            print("[+] Pipx tools are available")
-
     print("Processing Repositories & Building From Source...")
 
     for repo_entry in compiled_config["repos"]:
@@ -626,8 +615,14 @@ def workspace_setup(project_root_dir):
         build_repo(repo_name, repo_path, tag=tag)
         verify_symlink(project_root_dir, repo_entry)
 
-    if "peakrdl" in selected_repo_ids:
-        install_peakrdl_packages(project_root_dir)
+    pipx_pkgs_to_install = [pkg for pkg in compiled_config["pipx_packages"] if not is_pipx_package_installed(pkg["name"])]
+
+    if pipx_pkgs_to_install:
+        print(f"[+] Missing pipx dependencies detected: {', '.join(p['name'] for p in pipx_pkgs_to_install)}")
+        if not install_pipx_packages(pipx_pkgs_to_install, resolved_dirs=resolved_dirs):
+            print("[⚠️] Pipx package alignment halted due to execution errors")
+        else:
+            print("[+] Pipx tools are available")
 
     if "networking" in selected_scope_ids:
         if os.path.exists("/proc/sys/net/core/bpf_jit_enable"):

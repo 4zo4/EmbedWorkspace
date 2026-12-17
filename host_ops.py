@@ -84,53 +84,15 @@ def remove_symlink(symlink_path):
     elif os.path.exists(symlink_path):
         print(f"[⚠️] Warning: {symlink_path} is not a symbolic link. Skipping.")
 
-def uninstall_pip_package(package_name):
-    """Uninstall a pip package if it is installed."""
-    try:
-        importlib.metadata.version(package_name)
-    except importlib.metadata.PackageNotFoundError:
-        print(f"[⚠️] Warning: Package '{package_name}' is not installed. Skipping.")
-        return True
+def uninstall_pipx_packages(pipx_specs):
+    """Uninstall pipx applications when removing a scope."""
+    if not pipx_specs or not shutil.which("pipx"):
+        return
 
-    print(f"[Workspace] Uninstalling pip package: {package_name}")
-
-    try:
-        subprocess.run([
-            sys.executable, "-m", "pip", "uninstall", package_name, "-y",
-            "--break-system-packages"
-        ], check=True)
-    except subprocess.CalledProcessError as e:
-        print(f"[⚠️] Failed to run pip uninstall for {package_name}: {e}")
-        return False
-
-    user_local_bin = os.path.expanduser(os.path.join("~", ".local", "bin", package_name))
-
-    if os.path.exists(user_local_bin):
-        try:
-            os.remove(user_local_bin)
-        except OSError as e:
-            print(f"[⚠️] Failed to remove system bin file {user_local_bin}: {e}")
-            return False
-    return True
-
-def install_peakrdl_packages(project_root_dir):
-    """Install PeakRDL packages."""
-    try:
-        importlib.metadata.version("peakrdl-cli")
-        return True
-    except importlib.metadata.PackageNotFoundError:
-        pass
-    custom_peakrdl_cheader = os.path.join(project_root_dir, "tools", "peakrdl")
-    try:
-        subprocess.run([sys.executable, "-m", "pip", "install", "peakrdl-cli",
-                        "--break-system-packages", "--no-warn-script-location"],
-                        check=True, stdout=subprocess.DEVNULL)
-        subprocess.run([sys.executable, "-m", "pip", "install", custom_peakrdl_cheader,
-                        "--break-system-packages", "--no-warn-script-location"], check=True)
-        return True
-    except subprocess.CalledProcessError as e:
-        print(f"[⚠️] Failed to run pip install: {e}")
-        return False
+    for spec in pipx_specs:
+        app_name = spec["name"]
+        print(f"[-] Uninstalling pipx package '{app_name}'...")
+        subprocess.run(["pipx", "uninstall", app_name], check=False)
 
 def get_qemu_system_x86_64_version():
     """Retrieve the installed qemu-system-x86_64 version."""
@@ -339,28 +301,27 @@ def remove_components(project_root_dir, target, blueprint, config_state):
     remove_all = (target == "all")
     remove_repos = []
     remove_packages = []
+    remove_pipx_packages = []
     remove_scope_ids = []
-    symlink_map = {
-        "tfa": os.path.join(project_root_dir, "third_party", "bsp", "tf-a"),
-        "freertos": os.path.join(project_root_dir, "third_party", "os", "freertos"),
-        "peakrdl": os.path.join(project_root_dir, "tools", "peakrdl")
-    }
     config_meta = config_state.get("meta", {})
     installed_repo_ids = config_meta.get("repos", []) + config_meta.get("selected_repos", [])
     installed_scope_ids = config_meta.get("selected_scopes", [])
+    installed_ids = set(installed_repo_ids) | set(installed_scope_ids)
     installed_repos = config_state.get("repos", [])
     blueprint_scopes = blueprint.get("scopes", [])
 
     if remove_all:
         remove_repos = installed_repos
         for scope in blueprint_scopes:
-            if scope["id"] in installed_scope_ids:
+            if scope["id"] in installed_ids:
                 remove_packages.extend(scope.get("packages", []))
-        remove_scope_ids = installed_scope_ids
+                remove_pipx_packages.extend(scope.get("pipx_packages", []))
+        remove_scope_ids = list(installed_scope_ids)
     else:
         for scope in blueprint_scopes:
-            if scope["id"] == target and scope["id"] in installed_scope_ids:
+            if scope["id"] == target and scope["id"] in installed_ids:
                 remove_packages.extend(scope.get("packages", []))
+                remove_pipx_packages.extend(scope.get("pipx_packages", []))
                 remove_scope_ids.append(target)
 
         for repo in installed_repos:
@@ -378,11 +339,8 @@ def remove_components(project_root_dir, target, blueprint, config_state):
             rdir = Path(repo.get("rdir", ""))
             verilator_path = rdir / "verilator"
             uninstall_verilator_distro(str(verilator_path))
-        if repo_id == "peakrdl":
-            uninstall_pip_package("peakrdl-cheader")
-            uninstall_pip_package("peakrdl-cli")
-        if symlink_path := symlink_map.get(repo_id):
-            remove_symlink(symlink_path)
+        if symlink_path := repo.get("symlink"):
+            remove_symlink(os.path.join(project_root_dir, symlink_path))
 
     if remove_packages:
         print(f"[Workspace] Purging system packages: {', '.join(remove_packages)}")
@@ -391,6 +349,9 @@ def remove_components(project_root_dir, target, blueprint, config_state):
             subprocess.run(["sudo", "apt-get", "autoremove", "-y"], check=True)
         except subprocess.CalledProcessError as e:
             print(f"[⚠️] Error: Package purging: {e}")
+
+    if remove_pipx_packages:
+        uninstall_pipx_packages(remove_pipx_packages)
 
     for repo in remove_repos:
         dir = repo.get("dir") or Path(repo["slug"]).name
@@ -403,7 +364,7 @@ def remove_components(project_root_dir, target, blueprint, config_state):
             except Exception as e:
                 print(f"[🗙 Error] Failed to remove {repo_path}: {e}")
 
-    config_file_path = Path(".configs.json")
+    config_file_path = Path(project_root_dir) / ".configs.json"
     if remove_all:
         try:
             config_file_path.unlink(missing_ok=True)
@@ -416,7 +377,14 @@ def remove_components(project_root_dir, target, blueprint, config_state):
 
         if "packages" in config_state:
             for package in remove_packages:
-                config_state["packages"].remove(package)
+                if package in config_state["packages"]:
+                    config_state["packages"].remove(package)
+
+        remove_pipx_names = {pkg["name"] for pkg in remove_pipx_packages}
+        if "pipx_packages" in config_state:
+            config_state["pipx_packages"] = [
+                pkg for pkg in config_state["pipx_packages"] if pkg.get("name") not in remove_pipx_names
+            ]
 
         for repo in remove_repos:
             repo_id = repo.get("id")
@@ -436,14 +404,16 @@ def remove_components(project_root_dir, target, blueprint, config_state):
     else:
         print(f"[✓ Success] '{target}' removed from host system")
 
-def install_pipx_packages(pipx_specs):
-    """Install pipx applications and inject any declared dependencies."""
+def install_pipx_packages(pipx_specs, resolved_dirs=None):
+    """Install pipx applications and inject PyPI, git, or editable local directory dependencies."""
     if not pipx_specs:
         return True
 
     if not shutil.which("pipx"):
-        print("[⚠️] Error: 'pipx' not found. Ensure 'python3-pipx' is installed.")
+        print("[⚠️] Error: 'pipx' not found. Ensure 'pipx' is installed.")
         return False
+
+    dir_vars = {f"{k}_dir": v for k, v in (resolved_dirs or {}).items()}
 
     try:
         installed_out = subprocess.run(
@@ -454,7 +424,7 @@ def install_pipx_packages(pipx_specs):
 
         for spec in pipx_specs:
             app_name = spec["name"]
-            inject_pkgs = spec.get("inject", [])
+            injects = spec.get("inject", [])
 
             if app_name not in installed_apps:
                 print(f"[+] Installing '{app_name}' via pipx...")
@@ -462,9 +432,17 @@ def install_pipx_packages(pipx_specs):
             else:
                 print(f"[✓ Skipping] pipx package '{app_name}' already installed")
 
-            if inject_pkgs:
+            if injects:
+                inject_args = []
+                for item in injects:
+                    resolved_item = item.format(**dir_vars) if dir_vars else item
+                    if os.path.isdir(resolved_item):
+                        inject_args.extend(["--editable", resolved_item])
+                    else:
+                        inject_args.append(resolved_item)
+
                 print(f"[+] Ensuring injected packages for '{app_name}'...")
-                subprocess.run(["pipx", "inject", app_name] + inject_pkgs, check=True)
+                subprocess.run(["pipx", "inject", app_name] + inject_args, check=True)
 
         subprocess.run(["pipx", "ensurepath"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True
@@ -472,13 +450,3 @@ def install_pipx_packages(pipx_specs):
     except subprocess.CalledProcessError as e:
         print(f"[⚠️] Failed to install pipx packages: {e}")
         return False
-
-def uninstall_pipx_packages(pipx_specs):
-    """Uninstall pipx applications when removing a scope."""
-    if not pipx_specs or not shutil.which("pipx"):
-        return
-
-    for spec in pipx_specs:
-        app_name = spec["name"]
-        print(f"[-] Uninstalling pipx package '{app_name}'...")
-        subprocess.run(["pipx", "uninstall", app_name], check=False)
