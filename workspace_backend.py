@@ -22,7 +22,9 @@ from host_ops import (
     uninstall_qemu_distro,
     uninstall_verilator_distro,
     verify_symlink,
-    remove_components
+    remove_components,
+    install_pipx_packages,
+    uninstall_pipx_packages
 )
 from git_ops import (
     check_upstream_update,
@@ -67,6 +69,9 @@ def print_workspace_manifest(blueprint):
             print(f"  • {scope['name']} ({scope['id']})")
             if scope.get("packages"):
                 print(f"    Packages: {', '.join(scope['packages'])}")
+            if scope.get("pipx_packages"):
+                pipx_names = [pkg["name"] if isinstance(pkg, dict) else pkg for pkg in scope["pipx_packages"]]
+                print(f"    Pipx Packages: {', '.join(pipx_names)}")
             if scope.get("repos"):
                 scope_repos = []
                 for repo in scope["repos"]:
@@ -133,6 +138,21 @@ def is_package_installed(package_name):
         return False
     except FileNotFoundError:
         print("[⚠️] Error: 'dpkg-query' not found")
+        return False
+
+def is_pipx_package_installed(package_name):
+    """Check if a pipx package is installed."""
+    try:
+        result = subprocess.run(
+            ["pipx", "list", "--short"],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            return False
+        installed = {line.split()[0] for line in result.stdout.splitlines() if line.strip()}
+        return package_name in installed
+    except FileNotFoundError:
         return False
 
 def build_repo(repo_name, repo_path, tag=None):
@@ -434,6 +454,20 @@ def workspace_setup(project_root_dir):
     final_repos = {}
     repo_ids = []
 
+    pipx_packages = {}
+    for scope in scopes:
+        if scope.get("id") in selected_scope_ids:
+            for spec in scope.get("pipx_packages", []):
+                name = spec["name"]
+                if name not in pipx_packages:
+                    pipx_packages[name] = {
+                        "name": name,
+                        "inject": list(dict.fromkeys(spec.get("inject", []))),
+                    }
+                else:
+                    existing = pipx_packages[name]["inject"]
+                    existing.extend(pkg for pkg in spec.get("inject", []) if pkg not in existing)
+
     def add_repos(repo_list):
         for r_entry in repo_list:
             r_id = r_entry["id"]        # mandatory entry
@@ -481,6 +515,7 @@ def workspace_setup(project_root_dir):
             "selected_scopes": sorted(selected_scope_ids),
         },
         "packages": sorted(list(final_packages)),
+        "pipx_packages": sorted(pipx_packages.values(), key=lambda x: x["name"]),
         "repos": [
             {
                 "slug": r_slug,
@@ -504,14 +539,23 @@ def workspace_setup(project_root_dir):
         json.dump(compiled_config, f, indent=2)
 
     print("Verifying Local Package System State...")
-    packages_to_install = [pkg for pkg in compiled_config["packages"] if not is_package_installed(pkg)]
+    pkgs_to_install = [pkg for pkg in compiled_config["packages"] if not is_package_installed(pkg)]
 
-    if packages_to_install:
-        print(f"[+] Missing dependencies detected: {', '.join(packages_to_install)}")
-        if not install_system_packages(packages_to_install):
+    if pkgs_to_install:
+        print(f"[+] Missing dependencies detected: {', '.join(pkgs_to_install)}")
+        if not install_system_packages(pkgs_to_install):
             print("[⚠️] Package alignment halted due to execution errors")
         else:
             print("[+] Compilation dependency tools are available")
+
+    pipx_pkgs_to_install = [pkg for pkg in compiled_config["pipx_packages"] if not is_pipx_package_installed(pkg["name"])]
+
+    if pipx_pkgs_to_install:
+        print(f"[+] Missing pipx dependencies detected: {', '.join(p['name'] for p in pipx_pkgs_to_install)}")
+        if not install_pipx_packages(pipx_pkgs_to_install):
+            print("[⚠️] Pipx package alignment halted due to execution errors")
+        else:
+            print("[+] Pipx tools are available")
 
     print("Processing Repositories & Building From Source...")
 

@@ -435,3 +435,50 @@ def remove_components(project_root_dir, target, blueprint, config_state):
         print("[✓ Success] Workspace reset. '.configs.json' purged")
     else:
         print(f"[✓ Success] '{target}' removed from host system")
+
+def install_pipx_packages(pipx_specs):
+    """Install pipx applications and inject any declared dependencies."""
+    if not pipx_specs:
+        return True
+
+    if not shutil.which("pipx"):
+        print("[⚠️] Error: 'pipx' not found. Ensure 'python3-pipx' is installed.")
+        return False
+
+    try:
+        installed_out = subprocess.run(
+            ["pipx", "list", "--short"],
+            capture_output=True, text=True, check=True
+        ).stdout
+        installed_apps = {line.split()[0] for line in installed_out.splitlines() if line.strip()}
+
+        for spec in pipx_specs:
+            app_name = spec["name"]
+            inject_pkgs = spec.get("inject", [])
+
+            if app_name not in installed_apps:
+                print(f"[+] Installing '{app_name}' via pipx...")
+                subprocess.run(["pipx", "install", app_name], check=True)
+            else:
+                print(f"[✓ Skipping] pipx package '{app_name}' already installed")
+
+            if inject_pkgs:
+                print(f"[+] Ensuring injected packages for '{app_name}'...")
+                subprocess.run(["pipx", "inject", app_name] + inject_pkgs, check=True)
+
+        subprocess.run(["pipx", "ensurepath"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+
+    except subprocess.CalledProcessError as e:
+        print(f"[⚠️] Failed to install pipx packages: {e}")
+        return False
+
+def uninstall_pipx_packages(pipx_specs):
+    """Uninstall pipx applications when removing a scope."""
+    if not pipx_specs or not shutil.which("pipx"):
+        return
+
+    for spec in pipx_specs:
+        app_name = spec["name"]
+        print(f"[-] Uninstalling pipx package '{app_name}'...")
+        subprocess.run(["pipx", "uninstall", app_name], check=False)
