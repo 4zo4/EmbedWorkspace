@@ -351,11 +351,13 @@ def workspace_setup(project_root_dir):
     default_tools_dir = path_defaults.get("clone_tools_dir", "~/tools")
     default_os_dir = path_defaults.get("clone_os_dir", "~/kernel")
     default_bsp_dir = path_defaults.get("clone_bsp_dir", "~/bsp")
+    default_net_dir = path_defaults.get("clone_net_dir", "~/net")
     default_soc_dir = path_defaults.get("clone_soc_dir", "~/soc")
 
     resolved_tools_dir = os.path.abspath(os.path.expanduser(default_tools_dir))
     resolved_os_dir = os.path.abspath(os.path.expanduser(default_os_dir))
     resolved_bsp_dir = os.path.abspath(os.path.expanduser(default_bsp_dir))
+    resolved_net_dir = os.path.abspath(os.path.expanduser(default_net_dir))
     resolved_soc_dir = os.path.abspath(os.path.expanduser(default_soc_dir))
 
     config_repos = []               # previously selected repos
@@ -365,6 +367,7 @@ def workspace_setup(project_root_dir):
     config_tools_dir = default_tools_dir
     config_os_dir = default_os_dir
     config_bsp_dir = default_bsp_dir
+    config_net_dir = default_net_dir
     config_soc_dir = default_soc_dir
 
     if config_state:
@@ -379,11 +382,13 @@ def workspace_setup(project_root_dir):
                     config_repos.append(repo)
         config_os_dir = config_meta.get("clone_os_directory", default_os_dir)
         config_bsp_dir = config_meta.get("clone_bsp_directory", default_bsp_dir)
+        config_net_dir = config_meta.get("clone_net_directory", default_net_dir)
         config_soc_dir = config_meta.get("clone_soc_directory", default_soc_dir)
         config_tools_dir = config_meta.get("clone_tools_directory", default_tools_dir)
 
         resolved_os_dir = os.path.abspath(os.path.expanduser(config_os_dir))
         resolved_bsp_dir = os.path.abspath(os.path.expanduser(config_bsp_dir))
+        resolved_net_dir = os.path.abspath(os.path.expanduser(config_net_dir))
         resolved_soc_dir = os.path.abspath(os.path.expanduser(config_soc_dir))
         resolved_tools_dir = os.path.abspath(os.path.expanduser(config_tools_dir))
 
@@ -405,7 +410,8 @@ def workspace_setup(project_root_dir):
     for repo in selected_repos:
         repo_id = repo.get("id")
         selected_repo_ids.append(repo_id)
-        selected_scope_ids.remove(repo_id)
+        if repo_id in selected_scope_ids:
+            selected_scope_ids.remove(repo_id)
 
     optional_repo_ids = set()
     for repo in (selected_repos + config_repos):
@@ -447,7 +453,7 @@ def workspace_setup(project_root_dir):
             ).execute()
             resolved_tools_dir = os.path.abspath(os.path.expanduser(tools_input.strip() if tools_input.strip() else config_tools_dir))
 
-    resolved_dirs = {"os": resolved_os_dir, "bsp": resolved_bsp_dir, "soc": resolved_soc_dir, "tools": resolved_tools_dir}
+    resolved_dirs = {"os": resolved_os_dir, "bsp": resolved_bsp_dir, "net": resolved_net_dir, "soc": resolved_soc_dir, "tools": resolved_tools_dir}
     final_packages = set(base_requirements.get("packages", []))
     final_repos = {}
     repo_ids = []
@@ -508,6 +514,8 @@ def workspace_setup(project_root_dir):
             "clone_tools_directory": resolved_tools_dir,
             "clone_os_directory": resolved_os_dir,
             "clone_bsp_directory": resolved_bsp_dir,
+            "clone_net_directory": resolved_net_dir,
+            "clone_soc_directory": resolved_soc_dir,
             "repos": sorted(repo_ids),
             "selected_repos": sorted(selected_repo_ids),
             "selected_scopes": sorted(selected_scope_ids),
