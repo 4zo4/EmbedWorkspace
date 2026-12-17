@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from dataclasses import dataclass
 import glob
 import importlib.metadata
 import json
@@ -8,6 +9,97 @@ import re
 import shutil
 import subprocess
 import sys
+
+@dataclass(frozen=True)
+class UninstallDistroSpecs:
+    label: str
+    manifest_path: str
+    parse_manifest_files: bool = False
+    use_ninja_uninstall: bool = True
+    fallback_globs: tuple[str, ...] = ()
+    fallback_dirs: tuple[str, ...] = ()
+
+uninstallDistroSpecs: dict[str, UninstallDistroSpecs] = {
+    "qemu": UninstallDistroSpecs(
+        label="QEMU",
+        manifest_path="meson-logs/install-log.txt",
+        parse_manifest_files=False, # Meson install-log.txt has comments/symlinks; let ninja uninstall parse it
+        use_ninja_uninstall=True,
+        fallback_globs=(
+            "/usr/bin/qemu-system-*", "/usr/local/bin/qemu-system-*",
+            "/usr/bin/qemu-ga", "/usr/local/bin/qemu-ga",
+            "/usr/bin/qemu-img", "/usr/local/bin/qemu-img",
+            "/usr/bin/qemu-io", "/usr/local/bin/qemu-io",
+            "/usr/bin/qemu-nbd", "/usr/local/bin/qemu-nbd",
+            "/usr/bin/qemu-storage-daemon", "/usr/local/bin/qemu-storage-daemon",
+            "/usr/bin/qemu-edid", "/usr/local/bin/qemu-edid",
+            "/usr/bin/qemu-pr-helper", "/usr/local/bin/qemu-pr-helper",
+            "/usr/bin/qemu-vmsr-helper", "/usr/local/bin/qemu-vmsr-helper",
+            "/usr/libexec/qemu-bridge-helper",
+            "/usr/include/qemu-plugin.h",
+            "/usr/share/applications/qemu.desktop",
+            "/usr/share/icons/hicolor/*/apps/qemu.*",
+        ),
+        fallback_dirs=("/usr/share/qemu",),
+    ),
+    "verilator": UninstallDistroSpecs(
+        label="Verilator",
+        manifest_path="install_manifest.txt",
+        parse_manifest_files=True, # CMake install_manifest.txt is one plain file path per line
+        use_ninja_uninstall=False,
+        fallback_globs=(
+            "/usr/local/bin/verilator*",
+            "/usr/local/verilator-config*.cmake",
+            "/usr/local/include/verilated*",
+        ),
+        fallback_dirs=(
+            "/usr/local/include/fstcpp",
+            "/usr/local/include/vltstd",
+            "/usr/local/examples",
+        ),
+    ),
+}
+
+def uninstall_distro(repo_id: str, repo_path: str) -> None:
+    """Uninstall a source-built tool via its build manifest, falling back to path sweeps."""
+    spec = uninstallDistroSpecs.get(repo_id)
+    if not spec:
+        return
+
+    build_dir = Path(repo_path) / "build"
+    manifest = build_dir / spec.manifest_path
+    clean_uninstall = False
+
+    # Primary path: clean uninstall via build manifest + ninja
+    if manifest.is_file():
+        try:
+            if spec.parse_manifest_files:
+                files = [line.strip() for line in manifest.read_text().splitlines() if line.strip()]
+                if files:
+                    subprocess.run(
+                        ["sudo", "rm", "-f", *files],
+                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                    )
+            if spec.use_ninja_uninstall:
+                subprocess.run(
+                    ["sudo", "ninja", "uninstall"],
+                    cwd=build_dir, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
+            clean_uninstall = True
+        except subprocess.CalledProcessError as e:
+            print(f"[⚠️] Warning: {spec.label} manifest uninstaller failed ({e}); falling back to path sweep")
+
+    # Fallback path: brute-force sweep for RPM / legacy / orphaned installs
+    if not clean_uninstall:
+        matched_files = [p for pattern in spec.fallback_globs for p in glob.glob(pattern) if os.path.exists(p)]
+        if matched_files:
+            subprocess.run(["sudo", "rm", "-f", *matched_files], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        existing_dirs = [d for d in spec.fallback_dirs if os.path.exists(d)]
+        if existing_dirs:
+            subprocess.run(["sudo", "rm", "-rf", *existing_dirs], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    print(f"[✓ Success] {spec.label} distro uninstalled from host system")
 
 def configure_x11_resources(project_root):
     """Append the Xresources merge string to the user's .bashrc file."""
@@ -156,146 +248,6 @@ def get_qemu_dirs():
         qemu_dirs.append("/usr/local/bin")
     return qemu_dirs
 
-def uninstall_qemu_distro(repo_path):
-    """Uninstall QEMU distro from the host."""
-    build_dir = os.path.join(repo_path, "build")
-    install_log = os.path.join(build_dir, "meson-logs", "install-log.txt")
-
-    if os.path.exists(install_log):
-        try:
-            subprocess.run(["sudo", "ninja", "uninstall"], cwd=build_dir, check=True)
-        except subprocess.CalledProcessError as e:
-            print(f"[⚠️] Warning: QEMU ninja uninstaller failed: {e}")
-
-    binaries = [
-        "qemu-system-i386",
-        "qemu-system-x86_64",
-        "qemu-system-arm",
-        "qemu-system-aarch64",
-        "qemu-system-riscv32",
-        "qemu-system-riscv64",
-        "qemu-ga",
-        "qemu-img",
-        "qemu-io",
-        "qemu-nbd",
-        "qemu-storage-daemon",
-        "qemu-edid",
-        "qemu-pr-helper",
-        "qemu-vmsr-helper"
-    ]
-    qemu_dirs = get_qemu_dirs()
-    for dir in qemu_dirs:
-        for item in binaries:
-            if os.path.exists(os.path.join(dir, item)):
-                try:
-                    subprocess.run(["sudo", "rm", "-f", os.path.join(dir, item)], check=True)
-                except subprocess.CalledProcessError:
-                    pass
-    files = [
-        "/usr/libexec/qemu-bridge-helper",
-        "/usr/include/qemu-plugin.h",
-        "/usr/share/applications/qemu.desktop"
-    ]
-
-    for file in files:
-        if os.path.exists(file):
-            try:
-                subprocess.run(["sudo", "rm", "-f", file], check=True)
-            except subprocess.CalledProcessError:
-                pass
-
-    directories = [
-        "/usr/share/qemu/firmware",
-        "/usr/share/qemu/dtb",
-        "/usr/share/qemu/keymaps",
-        "/usr/share/qemu"
-    ]
-
-    for dir in directories:
-        if os.path.exists(dir):
-            try:
-                subprocess.run(["sudo", "rm", "-rf", dir], check=True)
-            except subprocess.CalledProcessError:
-                pass
-
-    icons = glob.glob("/usr/share/icons/hicolor/*/apps/qemu.*")
-    for icon in icons:
-        try:
-            subprocess.run(["sudo", "rm", "-f", icon], check=True)
-        except subprocess.CalledProcessError:
-            pass
-    print("[✓ Success] QEMU distro uninstalled from host system")
-
-def uninstall_verilator_distro(repo_path):
-    """Uninstall Verilator distro from the host."""
-    build_dir = os.path.join(repo_path, "build")
-
-    if os.path.exists(build_dir):
-        install_manifest = os.path.join(build_dir, "install_manifest.txt")
-        if os.path.exists(install_manifest):
-            try:
-                with open(install_manifest, "r") as f:
-                    files = [line.strip() for line in f if line.strip()]
-                if files:
-                    subprocess.run(
-                        ["sudo", "rm", "-f"] + files,
-                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                    )
-            except subprocess.CalledProcessError as e:
-                print(f"[⚠️] Warning: Verilator manifest uninstaller failed: {e}")
-                try:
-                    subprocess.run(
-                        ["sudo", "ninja", "uninstall"],
-                        cwd=build_dir, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                    )
-                except subprocess.CalledProcessError as e:
-                    print(f"[⚠️] Warning: Verilator ninja uninstaller failed: {e}")
-
-    binaries = glob.glob("/usr/local/bin/verilator*")
-    if binaries:
-        try:
-            subprocess.run(
-                ["sudo", "rm", "-f"] + binaries,
-                shell=True, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-            )
-        except subprocess.CalledProcessError:
-            pass
-
-    directories = [
-        "/usr/local/include/fstcpp",
-        "/usr/local/include/vltstd",
-        "/usr/local/examples"
-    ]
-    for dir in directories:
-        if os.path.exists(dir):
-            try:
-                subprocess.run(["sudo", "rm", "-rf", dir], check=True)
-            except subprocess.CalledProcessError:
-                pass
-
-    files = [
-        "/usr/local/verilator-config.cmake",
-        "/usr/local/verilator-config-version.cmake",
-    ]
-    for file in files:
-        if os.path.exists(file):
-            try:
-                subprocess.run(["sudo", "rm", "-f", file], check=True)
-            except subprocess.CalledProcessError:
-                pass
-
-    includes = glob.glob("/usr/local/include/verilated*")
-    if includes:
-        try:
-            subprocess.run(
-                ["sudo", "rm", "-f"] + includes,
-                shell=True, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-            )
-        except subprocess.CalledProcessError:
-            pass
-
-    print("[✓ Success] Verilator distro uninstalled from host system")
-
 def remove_components(project_root_dir, target, blueprint, config_state):
     """ Remove installed components """
     remove_all = (target == "all")
@@ -331,14 +283,9 @@ def remove_components(project_root_dir, target, blueprint, config_state):
 
     for repo in remove_repos:
         repo_id = repo.get("id")
-        if repo_id == "qemu":
-            rdir = Path(repo.get("rdir", ""))
-            qemu_path = rdir / "qemu"
-            uninstall_qemu_distro(str(qemu_path))
-        if repo_id == "verilator":
-            rdir = Path(repo.get("rdir", ""))
-            verilator_path = rdir / "verilator"
-            uninstall_verilator_distro(str(verilator_path))
+        if repo_id in uninstallDistroSpecs:
+            dir_name = repo.get("dir") or Path(repo["slug"]).name
+            uninstall_distro(repo_id, str(Path(repo.get("rdir", "")) / dir_name))
         if symlink_path := repo.get("symlink"):
             remove_symlink(os.path.join(project_root_dir, symlink_path))
 

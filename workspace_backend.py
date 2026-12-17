@@ -18,8 +18,7 @@ from host_ops import (
     get_qemu_system_x86_64_version,
     is_qemu_vfio_user_supported,
     get_qemu_dirs,
-    uninstall_qemu_distro,
-    uninstall_verilator_distro,
+    uninstall_distro,
     verify_symlink,
     remove_components,
     install_pipx_packages
@@ -174,7 +173,7 @@ def build_repo(repo_name, repo_path, tag=None):
             else:
                 print(f"[!] Current verilator version {verilator_ver.stdout.strip()}")
                 print(f"[!] Initiating rebuild to align with version '{tag}'...")
-                uninstall_verilator_distro(repo_path)
+                uninstall_distro("verilator", repo_path)
         else:
             print("[!] Verilator binary not found. Initiating build recipe...")
 
@@ -185,7 +184,7 @@ def build_repo(repo_name, repo_path, tag=None):
             return
         else:
             if get_qemu_dirs():
-                uninstall_qemu_distro(repo_path)
+                uninstall_distro("qemu", repo_path)
             print("[!] QEMU status: Initiating build recipe...")
     else:
         return
@@ -333,12 +332,12 @@ def workspace_setup(project_root_dir):
         if uninstall and args.uninstall == "qemu":
             tools_dir = config_meta.get("clone_tools_directory")
             qemu_path = os.path.join(tools_dir, "qemu")
-            uninstall_qemu_distro(qemu_path)
+            uninstall_distro("qemu", qemu_path)
             sys.exit(0)
         if uninstall and args.uninstall == "verilator":
             tools_dir = config_meta.get("clone_tools_directory")
             verilator_path = os.path.join(tools_dir, "verilator")
-            uninstall_verilator_distro(verilator_path)
+            uninstall_distro("verilator", verilator_path)
             sys.exit(0)
         if args.remove:
             print(f"[🌲 Agent] Removing {args.remove}...")
