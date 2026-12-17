@@ -16,22 +16,18 @@ import time
 import traceback
 from typing import Optional, Tuple
 
-def resolve_absolute_paths() -> Tuple[str, str, str, str]:
-    """Calculate the absolute root directory of the project file"""
-    current_dir = os.path.dirname(os.path.abspath(__file__)) # tools/net/
-    project_root = os.path.abspath(os.path.join(current_dir, "..", ".."))
-
+def resolve_workspace_paths(project_root: str) -> dict[str, str]:
+    """Resolve standard log and packet capture paths relative to a project root."""
+    project_root = os.path.abspath(project_root)
     log_dir = os.path.join(project_root, "logs")
-    pcap_file_path = os.path.join(log_dir, "vfio-user.pcap")
-    slog_file_path = os.path.join(log_dir, "sockdump.log")
 
-    search_anchors = [
-        os.path.abspath(os.path.join(project_root, "..")),
-        os.path.abspath(os.path.join(project_root, "..", "..")),
-        os.path.expanduser("~")
-    ]
-
-    return project_root, log_dir, pcap_file_path, slog_file_path
+    return {
+        "project_root": project_root,
+        "log_dir": log_dir,
+        "backend_log": os.path.join(log_dir, "pcie_backend.log"),
+        "pcap_file": os.path.join(log_dir, "vfio-user.pcap"),
+        "sockdump_log": os.path.join(log_dir, "sockdump.log"),
+    }
 
 def setup_log_directory(log_dir: str, log_files: list[str], max_backups=2):
     """Create the log directory (if it doesn't exist) and
