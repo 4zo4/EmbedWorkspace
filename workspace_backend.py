@@ -604,7 +604,7 @@ def workspace_setup(project_root_dir):
                 try:
                     subprocess.run(clone_cmd, check=True)
                 except subprocess.CalledProcessError:
-                    print(f"[⚠️] Failed to fetch repository: {repo}")
+                    print(f"[⚠️] Failed to fetch repository: {repo_path}")
                     continue
             if repo_sparse:
                 subprocess.run(["git", "sparse-checkout", "set"] + repo_sparse, cwd=repo_path, check=True)
@@ -635,12 +635,12 @@ def workspace_setup(project_root_dir):
         if os.path.exists("/proc/sys/net/core/bpf_jit_enable"):
             configure_kernel_headers_for_vfio_user_pkt_sniffer()
             configure_wireshark_permissions()
-            configure_vfio_user_dissector(project_root_dir)
+            configure_vfio_user_dissector()
             configure_vfio_user_pkt_sniffer_sudo_exemption(project_root_dir)
         else:
             print("\033[93m[Workspace] Warning: Host kernel eBPF capabilities are disabled. Cannot operate the vfio-user packet sniffer.\033[0m")
 
-    configure_x11_resources(project_root_dir)
+    configure_x11_resources()
     setup_kvm_permissions()
 
     print("[+] Setup completed")

@@ -125,7 +125,7 @@ def configure_vfio_user_pkt_sniffer_sudo_exemption(project_root):
     """Setup passwordless sudo rules for vfio-user packet sniffer."""
     local_user = os.environ.get("USER") or os.environ.get("LOGNAME")
     sudoers_file = f"/etc/sudoers.d/vfio_user_pkt_sniffer"
-    sockdump_path = f"{project_root}/tools/net/sockdump.py"
+    sockdump_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sockdump.py")
     pcap_file_path = f"{project_root}/logs/vfio-user.pcap"
 
     exemption_rules = (
@@ -375,9 +375,9 @@ def stop_vfio_user_pkt_sniffer(sniffer_proc):
     except Exception:
         pass
 
-def configure_vfio_user_dissector(project_root_dir):
+def configure_vfio_user_dissector():
     """Deploy the vfio_user.lua Wireshark packet dissector plugin."""
-    source_dir = os.path.join(project_root_dir, "tools", "net")
+    source_dir = os.path.dirname(os.path.abspath(__file__))
     source_lua = os.path.join(source_dir, "vfio_user.lua")
 
     target_plugin_dir = os.path.expanduser("~/.config/wireshark/plugins")

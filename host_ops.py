@@ -101,26 +101,33 @@ def uninstall_distro(repo_id: str, repo_path: str) -> None:
 
     print(f"[✓ Success] {spec.label} distro uninstalled from host system")
 
-def configure_x11_resources(project_root):
+def configure_x11_resources():
     """Append the Xresources merge string to the user's .bashrc file."""
     bashrc_path = os.path.expanduser("~/.bashrc")
-    target_line = f"\nxrdb -merge {project_root}/tools/net/.Xresources\n"
+    xresources_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "net", ".Xresources")
+
+    if not os.path.exists(xresources_path):
+        print(f"[⚠️] Warning: .Xresources missing at: {xresources_path}")
+        return
+
+    target_line = f"\nxrdb -merge {xresources_path}\n"
 
     if os.path.exists(bashrc_path):
         with open(bashrc_path, "r") as f:
             content = f.readlines()
-        if any("xrdb -merge" in line and "tools/net/.Xresources" in line for line in content):
+        if any("xrdb -merge" in line and xresources_path in line for line in content):
             print("[✓ Skipping] '.bashrc' already contains Xresources initialization configuration")
             return
 
     with open(bashrc_path, "a") as f:
-        f.write(f"{target_line}")
+        f.write(target_line)
     print("[✓ Success] X11 startup rules appended to configuration profile")
 
     try:
-        subprocess.run(["xrdb", "-merge", f"{project_root}/tools/net/.Xresources"], capture_output=True, check=True)
+        subprocess.run(["xrdb", "-merge", xresources_path], capture_output=True, check=True)
     except subprocess.CalledProcessError:
         pass
+
 
 def setup_kvm_permissions():
     """Setup KVM virtualization access"""
