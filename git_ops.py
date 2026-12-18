@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import filecmp
 import os
 import shutil
 import subprocess
@@ -157,11 +158,19 @@ def align_repo_state(repo_path, tag=None, branch=None, patch_path=None, copy_fil
                 patch_repo(repo_path, patch_path, tag, branch, copy_files, project_root)
             return
 
+        def ensure_tag_fetched(target_tag):
+            has_tag = subprocess.run(
+                ["git", "rev-parse", "--verify", "-q", f"refs/tags/{target_tag}"],
+                cwd=repo_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            ).returncode == 0
+            if not has_tag:
+                subprocess.run(
+                    ["git", "fetch", "--depth=1", "origin", f"refs/tags/{target_tag}:refs/tags/{target_tag}"],
+                    cwd=repo_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True
+                )
+
         if tag and not branch:
-            subprocess.run(
-                ["git", "fetch", "--depth=1", "origin", f"refs/tags/{tag}:refs/tags/{tag}"],
-                cwd=repo_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True
-            )
+            ensure_tag_fetched(tag)
 
             try:
                 target_tag_hash = subprocess.run(["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"],
@@ -171,12 +180,26 @@ def align_repo_state(repo_path, tag=None, branch=None, patch_path=None, copy_fil
 
                 if current_head_hash == target_tag_hash:
                     print(f"[✓ Git] '{repo_path}' aligned on tag '{tag}'")
-                    if patch_path:
-                        subprocess.run(["git", "checkout", "--force", f"refs/tags/{tag}"],
-                                       cwd=repo_path, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
-                        subprocess.run(["git", "clean", "-fd"],
-                                       cwd=repo_path, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
-                        patch_repo(repo_path, patch_path, tag, branch, copy_files, project_root)
+                    if patch_path or copy_files:
+                        patch_applied = not patch_path or subprocess.run(
+                            ["git", "apply", "--reverse", "--check", patch_path],
+                            cwd=repo_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                        ).returncode == 0
+                        copies_match = all(
+                            os.path.exists(os.path.join(repo_path, e["dst"])) and
+                            filecmp.cmp(
+                                os.path.join(project_root, e["src"]) if project_root else e["src"],
+                                os.path.join(repo_path, e["dst"]),
+                                shallow=False
+                            )
+                            for e in (copy_files or [])
+                        )
+                        if not (patch_applied and copies_match):
+                            subprocess.run(["git", "checkout", "--force", f"refs/tags/{tag}"],
+                                           cwd=repo_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+                            subprocess.run(["git", "clean", "-fd"],
+                                           cwd=repo_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+                            patch_repo(repo_path, patch_path, tag, branch, copy_files, project_root)
                     return
             except subprocess.CalledProcessError:
                 pass
@@ -188,13 +211,7 @@ def align_repo_state(repo_path, tag=None, branch=None, patch_path=None, copy_fil
             return
 
         if tag and branch:
-            subprocess.run(
-                ["git", "fetch", "--depth=1", "origin", f"refs/tags/{tag}:refs/tags/{tag}"],
-                cwd=repo_path,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                text=True
-            )
+            ensure_tag_fetched(tag)
             branch_check = subprocess.run(["git", "rev-parse", "--verify", branch], cwd=repo_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
             if branch_check.returncode == 0:
@@ -215,11 +232,10 @@ def align_repo_state(repo_path, tag=None, branch=None, patch_path=None, copy_fil
             try:
                 subprocess.run(["git", "checkout", "-b", branch, f"refs/tags/{tag}^{{commit}}"],
                                cwd=repo_path, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if patch_path or copy_files:
+                    apply_patch(repo_path, patch_path, tag, branch, copy_files, project_root)
             except subprocess.CalledProcessError as e:
                 print(f"[⚠️] Error: Failed to checkout '{branch}': {e}")
-
-            if patch_path:
-                patch_repo(repo_path, patch_path, tag, branch, copy_files, project_root)
 
             if is_dirty:
                 subprocess.run(["git", "stash", "pop"], cwd=repo_path, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
