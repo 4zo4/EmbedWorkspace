@@ -452,7 +452,18 @@ def workspace_setup(project_root_dir):
             ).execute()
             resolved_tools_dir = os.path.abspath(os.path.expanduser(tools_input.strip() if tools_input.strip() else config_tools_dir))
 
-    resolved_dirs = {"os": resolved_os_dir, "bsp": resolved_bsp_dir, "net": resolved_net_dir, "soc": resolved_soc_dir, "tools": resolved_tools_dir}
+    all_resolved_dirs = {
+        "os": resolved_os_dir,
+        "bsp": resolved_bsp_dir,
+        "net": resolved_net_dir,
+        "soc": resolved_soc_dir,
+        "tools": resolved_tools_dir
+    }
+    resolved_dirs = {
+        repo_type: path
+        for repo_type, path in all_resolved_dirs.items()
+        if f"clone_{repo_type}_dir" in path_defaults and path is not None
+    }
     final_packages = set(base_requirements.get("packages", []))
     final_repos = {}
     repo_ids = []
@@ -473,15 +484,18 @@ def workspace_setup(project_root_dir):
 
     def add_repos(repo_list):
         for r_entry in repo_list:
-            r_id = r_entry["id"]        # mandatory entry
-            r_slug = r_entry["slug"]    # mandatory entry
+            r_id = r_entry.get("id")     # mandatory entry
+            r_slug = r_entry.get("slug") # mandatory entry
             r_type = r_entry.get("type")
+            r_rdir = r_entry.get("rdir") or resolved_dirs.get(r_type) # mandatory entry
+            if not r_id or not r_slug or not r_rdir:
+                print(f"\033[91m[🗙 Error] Invalid repository entry (missing mandatory 'id', 'slug', or 'rdir'): {r_entry}\033[0m")
+                sys.exit(1)
             r_dir = r_entry.get("dir")
-            r_rdir = r_entry.get("rdir") or resolved_dirs.get(r_type)
             r_tag = r_entry.get("tag")
             r_branch = r_entry.get("branch")
-            r_depth = r_entry.get("clone_depth")
-            r_url = r_entry.get("upstream_url")
+            r_depth = r_entry.get("clone_depth") or r_entry.get("depth")
+            r_url = r_entry.get("upstream_url") or r_entry.get("url")
             r_sparse = r_entry.get("sparse")
             r_patch = r_entry.get("patch")
             r_copy = r_entry.get("copy")
@@ -490,7 +504,7 @@ def workspace_setup(project_root_dir):
             if r_id and r_id not in selected_ids:
                 repo_ids.append(r_id)
 
-            final_repos[r_slug] = {
+            final_info = {
                 "id": r_id,          # unique identifier for the repository
                 "dir": r_dir,        # clone destination directory name (if specified), otherwise defaults to repo name
                 "rdir": r_rdir,      # clone destination base/root directory based on type (os, bsp, tools)
@@ -503,6 +517,7 @@ def workspace_setup(project_root_dir):
                 "copy": r_copy,      # optional copy files
                 "symlink": r_symlink # optional symbolic link
             }
+            final_repos[r_slug] = {k: v for k, v in final_info.items() if v is not None}
     add_repos(repos)
 
     for selection in selections:
@@ -510,11 +525,7 @@ def workspace_setup(project_root_dir):
 
     compiled_config = {
         "meta": {
-            "clone_tools_directory": resolved_tools_dir,
-            "clone_os_directory": resolved_os_dir,
-            "clone_bsp_directory": resolved_bsp_dir,
-            "clone_net_directory": resolved_net_dir,
-            "clone_soc_directory": resolved_soc_dir,
+            **{f"clone_{repo_type}_directory": path for repo_type, path in sorted(resolved_dirs.items())},
             "repos": sorted(repo_ids),
             "selected_repos": sorted(selected_repo_ids),
             "selected_scopes": sorted(selected_scope_ids),
@@ -522,20 +533,7 @@ def workspace_setup(project_root_dir):
         "packages": sorted(list(final_packages)),
         "pipx_packages": sorted(pipx_packages.values(), key=lambda x: x["name"]),
         "repos": [
-            {
-                "slug": r_slug,
-                "id": r_info["id"],
-                "dir": r_info["dir"],
-                "rdir": r_info["rdir"],
-                "tag": r_info["tag"],
-                "branch": r_info["branch"],
-                "depth": r_info["depth"],
-                "url": r_info["url"],
-                "sparse": r_info["sparse"],
-                "patch": r_info["patch"],
-                "copy": r_info["copy"],
-                "symlink": r_info["symlink"]
-            }
+            {"slug": r_slug, **r_info}
             for r_slug, r_info in sorted(final_repos.items())
         ],
     }
@@ -556,10 +554,10 @@ def workspace_setup(project_root_dir):
     print("Processing Repositories & Building From Source...")
 
     for repo_entry in compiled_config["repos"]:
-        repo_slug = repo_entry["slug"]
-        repo_id = repo_entry["id"]
-        repo_dir = repo_entry["dir"]
-        repo_root_dir = repo_entry["rdir"]
+        repo_slug = repo_entry.get("slug")
+        repo_id = repo_entry.get("id")
+        repo_dir = repo_entry.get("dir")
+        repo_root_dir = repo_entry.get("rdir")
 
         if repo_id and repo_id not in (repo_ids + selected_ids):
             continue
