@@ -129,15 +129,12 @@ def align_repo_state(repo_path, tag=None, branch=None, patch_path=None, copy_fil
 
         def patch_repo(repo_path, patch_path, tag, branch, copy_files, project_root):
             align_git_identity(repo_path, branch)
-            if tag and branch:
-                subprocess.run(["git", "checkout", "-b", branch, f"refs/tags/{tag}^{{commit}}"], cwd=repo_path, check=True)
-            elif branch:
+            if branch:
                 target_desc = f"branch '{branch}'"
             else:
                 target_desc = f"tag '{tag}'"
 
             print(f"[🌲 Git] Patching '{repo_path}' {target_desc} from patch '{patch_path}'...")
-
             apply_patch(repo_path, patch_path, tag, branch, copy_files, project_root)
 
         def run_checkout(branch):
@@ -233,7 +230,7 @@ def align_repo_state(repo_path, tag=None, branch=None, patch_path=None, copy_fil
                 subprocess.run(["git", "checkout", "-b", branch, f"refs/tags/{tag}^{{commit}}"],
                                cwd=repo_path, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if patch_path or copy_files:
-                    apply_patch(repo_path, patch_path, tag, branch, copy_files, project_root)
+                    patch_repo(repo_path, patch_path, tag, branch, copy_files, project_root)
             except subprocess.CalledProcessError as e:
                 print(f"[⚠️] Error: Failed to checkout '{branch}': {e}")
 
