@@ -186,6 +186,13 @@ def build_repo(repo_name, repo_path, tag=None):
             if get_qemu_dirs():
                 uninstall_distro("qemu", repo_path)
             print("[!] QEMU status: Initiating build recipe...")
+
+    elif repo_name == "ibisami":
+        tx_so = os.path.join(repo_path, "example_tx.so")
+        rx_so = os.path.join(repo_path, "example_rx.so")
+        if os.path.exists(tx_so) and os.path.exists(rx_so):
+            print(f"[✓ Skipping] 'ibisami' already built in: {repo_path}")
+            return
     else:
         return
 
@@ -199,6 +206,21 @@ def build_repo(repo_name, repo_path, tag=None):
             print("→ Running: 'libvfio-user' meson setup build && meson compile -C build")
             subprocess.run(["meson", "setup", "build", '-Dc_args="-Wno-error=deprecated-declarations"'], cwd=repo_path, check=True)
             subprocess.run(["meson", "compile", "-C", "build"], cwd=repo_path, check=True)
+
+        elif repo_name == "ibisami":
+            print("→ Compiling 'ibisami' example_tx.so and example_rx.so...")
+            base_cmd = [
+                "g++", "-std=c++17", "-m64", "-O2", "-fPIC", "-shared", "-include", "cmath", "-I."
+            ]
+            src_files = glob.glob(os.path.join(repo_path, "src", "*.cpp"))
+            subprocess.run(
+                base_cmd + src_files + [os.path.join(repo_path, "example", "example_tx.cpp"), "-o", "example_tx.so"],
+                cwd=repo_path, check=True
+            )
+            subprocess.run(
+                base_cmd + src_files + [os.path.join(repo_path, "example", "example_rx.cpp"), "-o", "example_rx.so"],
+                cwd=repo_path, check=True
+            )
 
         elif repo_name == "verilator":
             env = os.environ.copy()
